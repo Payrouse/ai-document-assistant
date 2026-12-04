@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useDropzone, type FileRejection } from "react-dropzone";
+import { useDocuments } from "../contex/DocumentContext";
 
 import {
   UploadCloud,
@@ -15,7 +16,7 @@ import type { DocumentFile } from "../types/document.types";
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 
 function UploadDocuments() {
-  const [documents, setDocuments] = useState<DocumentFile[]>([]);
+  const { documents, setDocuments, removeDocument } = useDocuments();
   const [rejectionMessage, setRejectionMessage] = useState("");
 
   // Simulación local del procesamiento
@@ -113,9 +114,6 @@ function UploadDocuments() {
     noKeyboard: true,
   });
 
-  const removeDocument = (id: string) => {
-    setDocuments((current) => current.filter((doc) => doc.id !== id));
-  };
 
   const completedCount = documents.filter(
     (doc) => doc.status === "completed",
