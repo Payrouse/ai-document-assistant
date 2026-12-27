@@ -14,6 +14,7 @@ interface DocumentContextType {
   documents: DocumentFile[]
   setDocuments: Dispatch<SetStateAction<DocumentFile[]>>
   removeDocument: (id: string) => void
+  extractDocument: (id: string, text: string) => void
 }
 
 const DocumentContext = createContext<DocumentContextType | undefined>(
@@ -33,12 +34,24 @@ export function DocumentProvider({ children }: DocumentProviderProps) {
     )
   }
 
+  // Save extracted PDF text in global state
+  const extractDocument = (id: string, text: string) => {
+    setDocuments((current) =>
+      current.map((document) =>
+        document.id === id
+          ? { ...document, extractedText: text }
+          : document,
+      ),
+    )
+  }
+
   return (
     <DocumentContext.Provider
       value={{
         documents,
         setDocuments,
         removeDocument,
+        extractDocument,
       }}
     >
       {children}

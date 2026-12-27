@@ -1,6 +1,13 @@
+
 import { useCallback, useState } from "react";
 import { useDropzone, type FileRejection } from "react-dropzone";
+
 import { useDocuments } from "../contex/DocumentContext";
+
+import {
+  uploadDocument,
+  extractDocumentText,
+} from "../services/document.service";
 
 import {
   UploadCloud,
@@ -16,52 +23,24 @@ import type { DocumentFile } from "../types/document.types";
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 
 function UploadDocuments() {
-  const { documents, setDocuments, removeDocument } = useDocuments();
+  const {
+    documents,
+    setDocuments,
+    removeDocument,
+    extractDocument,
+  } = useDocuments();
+
   const [rejectionMessage, setRejectionMessage] = useState("");
 
-  // Simulación local del procesamiento
-  const simulateProcessing = useCallback((id: string) => {
-    let progress = 0;
-
-    setDocuments((current) =>
-      current.map((doc) =>
-        doc.id === id ? { ...doc, status: "uploading", progress: 0 } : doc,
-      ),
-    );
-
-    const interval = setInterval(() => {
-      progress += 10;
-
-      setDocuments((current) =>
-        current.map((doc) => (doc.id === id ? { ...doc, progress } : doc)),
-      );
-
-      if (progress >= 100) {
-        clearInterval(interval);
-
-        setDocuments((current) =>
-          current.map((doc) =>
-            doc.id === id
-              ? { ...doc, status: "processing", progress: 100 }
-              : doc,
-          ),
-        );
-
-        setTimeout(() => {
-          setDocuments((current) =>
-            current.map((doc) =>
-              doc.id === id ? { ...doc, status: "completed" } : doc,
-            ),
-          );
-        }, 2000);
-      }
-    }, 300);
-  }, []);
-
+  // Handle file selection and upload
   const onDrop = useCallback(
-    (acceptedFiles: File[], rejectedFiles: FileRejection[]) => {
+    async (
+      acceptedFiles: File[],
+      rejectedFiles: FileRejection[],
+    ) => {
       setRejectionMessage("");
 
+      // Handle rejected files
       if (rejectedFiles.length > 0) {
         const reasons = rejectedFiles.map((item) => {
           const name = item.file.name;
@@ -83,6 +62,7 @@ function UploadDocuments() {
 
       if (acceptedFiles.length === 0) return;
 
+      // Create document objects
       const newDocuments: DocumentFile[] = acceptedFiles.map((file) => ({
         id: crypto.randomUUID(),
         file,
@@ -94,16 +74,103 @@ function UploadDocuments() {
         uploadedAt: new Date(),
       }));
 
-      setDocuments((current) => [...newDocuments, ...current]);
+      // Add documents to global context
+      setDocuments((current) => [
+        ...newDocuments,
+        ...current,
+      ]);
 
-      newDocuments.forEach((doc) => {
-        simulateProcessing(doc.id);
+      // Upload and extract each document
+      const uploadFiles = newDocuments.map(async (document) => {
+        try {
+          // 1. Update status to uploading
+          setDocuments((current) =>
+            current.map((doc) =>
+              doc.id === document.id
+                ? { ...doc, status: "uploading" }
+                : doc,
+            ),
+          );
+
+          // 2. Upload PDF to backend
+          const result = await uploadDocument(
+            document.file,
+            (progress) => {
+              setDocuments((current) =>
+                current.map((doc) =>
+                  doc.id === document.id
+                    ? { ...doc, progress }
+                    : doc,
+                ),
+              );
+            },
+          );
+
+          // 3. Save backend ID and update status
+          setDocuments((current) =>
+            current.map((doc) =>
+              doc.id === document.id
+                ? {
+                    ...doc,
+                    serverId: result.id,
+                    status: "processing",
+                    progress: 100,
+                  }
+                : doc,
+            ),
+          );
+
+          // 4. Extract PDF text from backend
+          const extracted = await extractDocumentText(result.id);
+
+          // 5. Save extracted text in DocumentContext
+          extractDocument(document.id, extracted.text);
+
+          // 6. Mark document as completed
+          setDocuments((current) =>
+            current.map((doc) =>
+              doc.id === document.id
+                ? {
+                    ...doc,
+                    status: "completed",
+                    progress: 100,
+                  }
+                : doc,
+            ),
+          );
+
+          console.log(
+            `Document processed successfully: ${document.name}`,
+          );
+        } catch (error) {
+          console.error("Document processing error:", error);
+
+          setDocuments((current) =>
+            current.map((doc) =>
+              doc.id === document.id
+                ? {
+                    ...doc,
+                    status: "error",
+                    error: "Could not upload or extract the document",
+                  }
+                : doc,
+            ),
+          );
+        }
       });
+
+      await Promise.all(uploadFiles);
     },
-    [simulateProcessing],
+    [setDocuments, extractDocument],
   );
 
-  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
+  // Configure Dropzone
+  const {
+    getRootProps,
+    getInputProps,
+    isDragActive,
+    open,
+  } = useDropzone({
     onDrop,
     accept: {
       "application/pdf": [".pdf"],
@@ -114,33 +181,42 @@ function UploadDocuments() {
     noKeyboard: true,
   });
 
-
+  // Document statistics
   const completedCount = documents.filter(
     (doc) => doc.status === "completed",
   ).length;
 
   const processingCount = documents.filter(
-    (doc) => doc.status === "uploading" || doc.status === "processing",
+    (doc) =>
+      doc.status === "uploading" ||
+      doc.status === "processing",
   ).length;
 
+  // Clear completed documents
   const clearDocuments = () => {
     setDocuments((current) =>
       current.filter(
-        (doc) => doc.status === "uploading" || doc.status === "processing",
+        (doc) =>
+          doc.status === "uploading" ||
+          doc.status === "processing",
       ),
     );
+
     setRejectionMessage("");
   };
 
   return (
     <div className="max-w-5xl mx-auto space-y-8">
+
       {/* Header */}
       <section>
         <p className="text-sm text-blue-600 font-semibold mb-2">
           DOCUMENT MANAGEMENT
         </p>
 
-        <h1 className="text-3xl font-bold text-slate-900">Upload Documents</h1>
+        <h1 className="text-3xl font-bold text-slate-900">
+          Upload Documents
+        </h1>
 
         <p className="text-slate-500 mt-2">
           Upload your PDF files and let AI analyze your documents.
@@ -189,37 +265,57 @@ function UploadDocuments() {
       {rejectionMessage && (
         <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl flex gap-3">
           <X size={20} className="shrink-0" />
-          <p className="text-sm">{rejectionMessage}</p>
+
+          <p className="text-sm">
+            {rejectionMessage}
+          </p>
         </div>
       )}
 
       {/* Information */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-sm text-slate-500">Total Documents</p>
-          <h3 className="text-2xl font-bold mt-2">{documents.length}</h3>
+          <p className="text-sm text-slate-500">
+            Total Documents
+          </p>
+
+          <h3 className="text-2xl font-bold mt-2">
+            {documents.length}
+          </h3>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-sm text-slate-500">Completed</p>
+          <p className="text-sm text-slate-500">
+            Completed
+          </p>
+
           <h3 className="text-2xl font-bold text-emerald-600 mt-2">
             {completedCount}
           </h3>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-sm text-slate-500">Processing</p>
+          <p className="text-sm text-slate-500">
+            Processing
+          </p>
+
           <h3 className="text-2xl font-bold text-amber-600 mt-2">
             {processingCount}
           </h3>
         </div>
+
       </section>
 
       {/* Documents List */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+
         <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+
           <div>
-            <h2 className="font-bold text-lg">Uploaded Documents</h2>
+            <h2 className="font-bold text-lg">
+              Uploaded Documents
+            </h2>
 
             <p className="text-sm text-slate-500 mt-1">
               Manage your uploaded files
@@ -234,12 +330,18 @@ function UploadDocuments() {
               Clear completed
             </button>
           )}
+
         </div>
 
         <div className="p-5 space-y-4">
+
           {documents.length === 0 ? (
             <div className="text-center py-12">
-              <FileText size={42} className="mx-auto text-slate-300" />
+
+              <FileText
+                size={42}
+                className="mx-auto text-slate-300"
+              />
 
               <h3 className="font-semibold text-slate-700 mt-4">
                 No documents uploaded
@@ -248,6 +350,7 @@ function UploadDocuments() {
               <p className="text-sm text-slate-400 mt-2">
                 Your documents will appear here.
               </p>
+
             </div>
           ) : (
             documents.map((document) => (
@@ -258,20 +361,30 @@ function UploadDocuments() {
               />
             ))
           )}
+
         </div>
       </section>
 
       {/* Security */}
       <div className="flex items-center gap-3 bg-blue-50 border border-blue-100 rounded-xl p-4">
-        <ShieldCheck className="text-blue-600 shrink-0" size={23} />
+
+        <ShieldCheck
+          className="text-blue-600 shrink-0"
+          size={23}
+        />
 
         <p className="text-sm text-blue-800">
-          Your documents are handled locally in this demo. Backend storage and
-          security will be implemented in a later phase.
+          Your PDF documents are uploaded to the backend
+          and processed for text extraction.
         </p>
 
-        <CheckCircle2 className="text-blue-600 ml-auto shrink-0" size={20} />
+        <CheckCircle2
+          className="text-blue-600 ml-auto shrink-0"
+          size={20}
+        />
+
       </div>
+
     </div>
   );
 }
